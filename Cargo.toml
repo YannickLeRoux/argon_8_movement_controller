@@ -1,0 +1,8 @@
+[package]
+name = "movement_controller"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rosc = "~0.10"
+midir = "0.10.3"
