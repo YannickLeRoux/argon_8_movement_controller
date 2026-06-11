@@ -3,8 +3,9 @@ use rosc::{OscMessage, OscPacket};
 use std::time::{Duration, Instant};
 
 use crate::error::AppError;
-use crate::midi::{send_panic, send_pitch_bend};
+use crate::midi::send_panic;
 use crate::midi_input::SharedNote;
+use crate::modes::aura_drift::AuraDriftState;
 use crate::modes::chord_rise::ChordRiseState;
 use crate::modes::pitch_ride::PitchRideState;
 use crate::modes::whoosh::WhooshSculptState;
@@ -46,6 +47,10 @@ pub enum PerformanceMode {
     /// Mode 3: phone height progressively builds a quartal chord (D3 root).
     /// Low = root only, high = all 5 notes. Notes held until lowered.
     ChordRise,
+
+    /// Mode 4: pad mode for a dancer. Tilt picks a pentatonic chord centre,
+    /// motion blooms chord density, height controls brightness. Self-contained.
+    AuraDrift,
 }
 
 impl PerformanceMode {
@@ -53,7 +58,8 @@ impl PerformanceMode {
         match self {
             PerformanceMode::WhooshSculpt => PerformanceMode::PitchRide,
             PerformanceMode::PitchRide => PerformanceMode::ChordRise,
-            PerformanceMode::ChordRise => PerformanceMode::WhooshSculpt,
+            PerformanceMode::ChordRise => PerformanceMode::AuraDrift,
+            PerformanceMode::AuraDrift => PerformanceMode::WhooshSculpt,
         }
     }
 
@@ -62,6 +68,7 @@ impl PerformanceMode {
             PerformanceMode::WhooshSculpt => "WhooshSculpt",
             PerformanceMode::PitchRide => "PitchRide",
             PerformanceMode::ChordRise => "ChordRise",
+            PerformanceMode::AuraDrift => "AuraDrift",
         }
     }
 }
@@ -73,6 +80,7 @@ pub struct MovementController {
     whoosh: WhooshSculptState,
     pitch_ride: PitchRideState,
     chord_rise: ChordRiseState,
+    aura_drift: AuraDriftState,
     /// Set to a future Instant after panic; accel + tick output suppressed until then.
     muted_until: Option<Instant>,
 }
@@ -84,6 +92,7 @@ impl MovementController {
             whoosh: WhooshSculptState::new(),
             pitch_ride: PitchRideState::new(),
             chord_rise: ChordRiseState::new(shared_note),
+            aura_drift: AuraDriftState::new(),
             muted_until: None,
         }
     }
@@ -124,6 +133,9 @@ impl MovementController {
                         PerformanceMode::ChordRise => {
                             self.chord_rise.all_notes_off(midi)?;
                         }
+                        PerformanceMode::AuraDrift => {
+                            self.aura_drift.all_notes_off(midi)?;
+                        }
                         _ => {}
                     }
                     self.performance_mode = self.performance_mode.next();
@@ -152,6 +164,7 @@ impl MovementController {
                 if osc_button_pressed(&msg.args) {
                     // Clean up all mode state first so nothing re-sends stale values.
                     self.chord_rise.all_notes_off(midi)?;
+                    self.aura_drift.all_notes_off(midi)?;
                     self.pitch_ride.reset_pitch_bend(midi)?;
 
                     // Nuclear option: MIDI All Notes Off + All Sound Off.
@@ -194,6 +207,7 @@ impl MovementController {
                 Ok(())
             }
             PerformanceMode::ChordRise => self.chord_rise.handle_accel(raw_x, raw_y, raw_z, midi),
+            PerformanceMode::AuraDrift => self.aura_drift.handle_accel(raw_x, raw_y, raw_z, midi),
         }
     }
 
@@ -208,6 +222,7 @@ impl MovementController {
             PerformanceMode::WhooshSculpt => self.whoosh.tick(midi),
             PerformanceMode::PitchRide => self.pitch_ride.tick(midi),
             PerformanceMode::ChordRise => self.chord_rise.tick(midi),
+            PerformanceMode::AuraDrift => self.aura_drift.tick(midi),
         }
     }
 }

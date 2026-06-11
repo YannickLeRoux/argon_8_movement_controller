@@ -1,3 +1,4 @@
+use crate::argon8::{CC_ALL_NOTES_OFF, CC_ALL_SOUND_OFF};
 use crate::dsp::float_to_pitch_bend_14bit;
 use crate::error::AppError;
 use midir::{MidiOutput, MidiOutputConnection};
@@ -85,8 +86,8 @@ pub fn send_pitch_bend_raw(
 /// channel, then resets pitch bend to centre. Call on all channels you use.
 pub fn send_panic(midi: &mut MidiOutputConnection, channel: u8) -> Result<(), AppError> {
     let status = 0xB0 | (channel & 0x0F);
-    midi.send(&[status, 123, 0])?; // All Notes Off
-    midi.send(&[status, 120, 0])?; // All Sound Off (kills held reverb/delay tails)
+    midi.send(&[status, CC_ALL_NOTES_OFF, 0])?;
+    midi.send(&[status, CC_ALL_SOUND_OFF, 0])?;
     send_pitch_bend_raw(midi, channel, 8192)?; // pitch bend → centre
     Ok(())
 }

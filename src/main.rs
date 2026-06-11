@@ -1,3 +1,4 @@
+mod argon8;
 mod controller;
 mod dsp;
 mod error;

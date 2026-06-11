@@ -2,6 +2,7 @@ use midir::MidiOutputConnection;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::argon8::{CC_CUTOFF, CC_OSC2_SHAPE, CC_MOD4_DEPTH, CC_RESONANCE, CC_DISTORTION};
 use crate::error::AppError;
 use crate::dsp::{SmoothValue, MotionEnergy, ShakeDetector, apply_deadzone, unit_float_to_cc, positive_unit};
 use crate::midi::{send_cc, send_note_on, send_note_off};
@@ -9,12 +10,6 @@ use crate::midi::{send_cc, send_note_on, send_note_off};
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const MIDI_CHANNEL: u8 = 0;
-
-pub const CC_CUTOFF: u8    = 34;
-pub const CC_TIMBRE: u8    = 17;
-pub const CC_FX: u8        = 91;
-pub const CC_RESONANCE: u8 = 35;
-pub const CC_EXTRA: u8     = 12;
 
 const SMOOTHING_ALPHA: f32      = 0.18;
 const DEADZONE: f32             = 0.08;
@@ -70,11 +65,11 @@ pub struct WhooshEngine {
 }
 
 pub struct WhooshState {
-    pub cutoff_boost:    f32,
-    pub timbre_boost:    f32,
-    pub fx_boost:        f32,
-    pub resonance_boost: f32,
-    pub extra:           f32,
+    pub cutoff_boost:       f32,
+    pub osc2_shape_boost:   f32,
+    pub mod4_depth_boost:   f32,
+    pub resonance_boost:    f32,
+    pub distortion:         f32,
 }
 
 impl WhooshEngine {
@@ -107,43 +102,43 @@ impl WhooshEngine {
             WhooshMode::AiryRise => {
                 let upward = positive_unit(self.direction_y);
                 WhooshState {
-                    cutoff_boost:    self.intensity * 0.70 + upward * 0.12,
-                    timbre_boost:    self.intensity * 0.35,
-                    fx_boost:        self.intensity * 0.60,
-                    resonance_boost: self.intensity * 0.15,
-                    extra:           shimmer + horizontal * 0.20,
+                    cutoff_boost:     self.intensity * 0.70 + upward * 0.12,
+                    osc2_shape_boost: self.intensity * 0.35,
+                    mod4_depth_boost: self.intensity * 0.60,
+                    resonance_boost:  self.intensity * 0.15,
+                    distortion:       shimmer + horizontal * 0.20,
                 }
             }
             WhooshMode::DarkDive => {
                 let downward = positive_unit(-self.direction_y);
                 WhooshState {
-                    cutoff_boost:    self.intensity * 0.20,
-                    timbre_boost:    0.05,
-                    fx_boost:        self.intensity * 0.38,
-                    resonance_boost: self.intensity * 0.30 + downward * 0.18,
-                    extra:           downward * self.intensity * 0.65,
+                    cutoff_boost:     self.intensity * 0.20,
+                    osc2_shape_boost: 0.05,
+                    mod4_depth_boost: self.intensity * 0.38,
+                    resonance_boost:  self.intensity * 0.30 + downward * 0.18,
+                    distortion:       downward * self.intensity * 0.65,
                 }
             }
             WhooshMode::Shimmer => WhooshState {
-                cutoff_boost:    self.intensity * 0.55,
-                timbre_boost:    self.intensity * 0.40 + shimmer,
-                fx_boost:        self.intensity * 0.78,
-                resonance_boost: self.intensity * 0.10,
-                extra:           shimmer + self.intensity * 0.30,
+                cutoff_boost:     self.intensity * 0.55,
+                osc2_shape_boost: self.intensity * 0.40 + shimmer,
+                mod4_depth_boost: self.intensity * 0.78,
+                resonance_boost:  self.intensity * 0.10,
+                distortion:       shimmer + self.intensity * 0.30,
             },
             WhooshMode::Punch => WhooshState {
-                cutoff_boost:    self.intensity * 0.82,
-                timbre_boost:    self.intensity * 0.18,
-                fx_boost:        self.intensity * 0.22,
-                resonance_boost: self.intensity * 0.42,
-                extra:           self.intensity * 0.55,
+                cutoff_boost:     self.intensity * 0.82,
+                osc2_shape_boost: self.intensity * 0.18,
+                mod4_depth_boost: self.intensity * 0.22,
+                resonance_boost:  self.intensity * 0.42,
+                distortion:       self.intensity * 0.55,
             },
             WhooshMode::Wide => WhooshState {
-                cutoff_boost:    self.intensity * 0.64 + horizontal * 0.10,
-                timbre_boost:    self.intensity * 0.28 + horizontal * 0.12,
-                fx_boost:        self.intensity * 0.55,
-                resonance_boost: self.intensity * 0.12,
-                extra:           horizontal * 0.35 + self.intensity * 0.25,
+                cutoff_boost:     self.intensity * 0.64 + horizontal * 0.10,
+                osc2_shape_boost: self.intensity * 0.28 + horizontal * 0.12,
+                mod4_depth_boost: self.intensity * 0.55,
+                resonance_boost:  self.intensity * 0.12,
+                distortion:       horizontal * 0.35 + self.intensity * 0.25,
             },
         }
     }
@@ -159,7 +154,7 @@ impl WhooshEngine {
         self.intensity = (self.intensity * decay).clamp(0.0, 1.0);
     }
 
-    pub fn current_idle_cutoff_hint(&self) -> f32 {
+    pub fn idle_distortion(&self) -> f32 {
         0.08 + self.intensity * 0.20
     }
 }
@@ -208,18 +203,18 @@ impl WhooshSculptState {
 
         let ws = self.engine.update(raw_x, raw_y, raw_z, motion_energy);
 
-        let base_cutoff = ((x + 1.0) * 0.5 * 0.50 + 0.15).clamp(0.0, 1.0);
-        let base_timbre = ((y + 1.0) * 0.5).clamp(0.0, 1.0);
+        let base_cutoff    = ((x + 1.0) * 0.5 * 0.50 + 0.15).clamp(0.0, 1.0);
+        let base_osc2_shape = ((y + 1.0) * 0.5).clamp(0.0, 1.0);
 
-        let cutoff    = (base_cutoff + ws.cutoff_boost).clamp(0.0, 1.0);
-        let timbre    = (base_timbre + ws.timbre_boost).clamp(0.0, 1.0);
-        let fx        = (0.10 + ws.fx_boost).clamp(0.0, 1.0);
-        let resonance = (0.10 + ws.resonance_boost).clamp(0.0, 1.0);
+        let cutoff     = (base_cutoff     + ws.cutoff_boost).clamp(0.0, 1.0);
+        let osc2_shape = (base_osc2_shape + ws.osc2_shape_boost).clamp(0.0, 1.0);
+        let mod4_depth = (0.10            + ws.mod4_depth_boost).clamp(0.0, 1.0);
+        let resonance  = (0.10            + ws.resonance_boost).clamp(0.0, 1.0);
 
-        self.send_cached_cc(midi, CC_CUTOFF,    unit_float_to_cc(cutoff))?;
-        self.send_cached_cc(midi, CC_TIMBRE,    unit_float_to_cc(timbre))?;
-        self.send_cached_cc(midi, CC_FX,        unit_float_to_cc(fx))?;
-        self.send_cached_cc(midi, CC_RESONANCE, unit_float_to_cc(resonance))?;
+        self.send_cached_cc(midi, CC_CUTOFF,     unit_float_to_cc(cutoff))?;
+        self.send_cached_cc(midi, CC_OSC2_SHAPE, unit_float_to_cc(osc2_shape))?;
+        self.send_cached_cc(midi, CC_MOD4_DEPTH, unit_float_to_cc(mod4_depth))?;
+        self.send_cached_cc(midi, CC_RESONANCE,  unit_float_to_cc(resonance))?;
 
         Ok(())
     }
@@ -244,8 +239,8 @@ impl WhooshSculptState {
     pub fn tick(&mut self, midi: &mut MidiOutputConnection) -> Result<(), AppError> {
         self.engine.tick();
 
-        let cutoff = unit_float_to_cc(self.engine.current_idle_cutoff_hint());
-        self.send_cached_cc(midi, CC_EXTRA, cutoff)?;
+        let distortion = unit_float_to_cc(self.engine.idle_distortion());
+        self.send_cached_cc(midi, CC_DISTORTION, distortion)?;
 
         let now = Instant::now();
         let mut remaining = Vec::with_capacity(self.active_notes.len());
